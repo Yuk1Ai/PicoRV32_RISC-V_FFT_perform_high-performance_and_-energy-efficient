@@ -31,7 +31,6 @@
 ---
 
 ### To-Do
-## To-Do
 - [x] Add twiddle ROM
 - [x] Remove twiddle memory access
 - [ ] Optimize pipeline
