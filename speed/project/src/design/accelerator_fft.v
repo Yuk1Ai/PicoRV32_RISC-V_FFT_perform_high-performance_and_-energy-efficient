@@ -27,19 +27,17 @@ module accelerator_fft #(
   /*----------------------------------------------------------------------------------------
         Define FSM states and inner variables
     ----------------------------------------------------------------------------------------*/
-  parameter INIT = 4'd0;
-  parameter READ_W_M_RE = 4'd1;
-  parameter READ_W_M_IM = 4'd2;
-  parameter BUTTERFLY_READ_1_RE = 4'd3;
-  parameter BUTTERFLY_READ_1_IM = 4'd4;
-  parameter BUTTERFLY_READ_2_RE = 4'd5;
-  parameter BUTTERFLY_READ_2_IM = 4'd6;
-  parameter BUTTERFLY_COMPUTE = 4'd7;
-  parameter BUTTERFLY_WRITE_1_RE = 4'd8;
-  parameter BUTTERFLY_WRITE_1_IM = 4'd9;
-  parameter BUTTERFLY_WRITE_2_RE = 4'd10;
-  parameter BUTTERFLY_WRITE_2_IM = 4'd11;
-  parameter FINISH = 4'd12;
+  parameter INIT               = 4'd0;
+  parameter BUTTERFLY_READ_1_RE = 4'd1;
+  parameter BUTTERFLY_READ_1_IM = 4'd2;
+  parameter BUTTERFLY_READ_2_RE = 4'd3;
+  parameter BUTTERFLY_READ_2_IM = 4'd4;
+  parameter BUTTERFLY_COMPUTE   = 4'd5;
+  parameter BUTTERFLY_WRITE_1_RE = 4'd6;
+  parameter BUTTERFLY_WRITE_1_IM = 4'd7;
+  parameter BUTTERFLY_WRITE_2_RE = 4'd8;
+  parameter BUTTERFLY_WRITE_2_IM = 4'd9;
+  parameter FINISH               = 4'd10;
 
   // Define state registers and next_state wires
   reg [3:0] state_reg;
@@ -52,10 +50,6 @@ module accelerator_fft #(
   reg [LOG_MAX_N-1:0] base;  // Max is N = 2**(LOG_MAX_N)
   reg [LOG_MAX_N-2:0] k;  // Max is N/2 = 2**(LOG_MAX_N-1)
   reg [LOG_MAX_N-2:0] half;  // Max is N/2 = 2**(LOG_MAX_N-1)
-  reg signed [MEM_WIDTH-1:0] w_re;  // Real part of twiddle factor
-  reg signed [MEM_WIDTH-1:0] w_im;  // Imaginary part of twiddle factor
-  reg signed [MEM_WIDTH-1:0] w_m_re;  // Real part of the partial twiddle factor
-  reg signed [MEM_WIDTH-1:0] w_m_im;  // Imaginary part of the partial twiddle factor
   reg signed [MEM_WIDTH-1:0] u_re;  // Real part of u = X[base + k]
   reg signed [MEM_WIDTH-1:0] u_im;  // Imaginary part of u = X[base + k]
   reg signed [MEM_WIDTH-1:0] v_re;  // Real part of v = X[base + k + half]
@@ -74,11 +68,93 @@ module accelerator_fft #(
   wire [ADDR_WIDTH-1:0] mem_addr_base_k_plus_half;
   reg signed [MEM_WIDTH-1:0] t_re;  // Real part of t = w * X[base + k + half]
   reg signed [MEM_WIDTH-1:0] t_im;  // Imaginary part of t = w * X[base + k + half]
-  reg signed [MEM_WIDTH-1:0] w_re_comb;  // Combined real part of w * w_m
-  reg signed [MEM_WIDTH-1:0] w_im_comb;  // Combined imaginary part of w * w_m
 
   // Constants
   localparam SCALE = 12;  // Number of bits to right shift the multiplication results
+  localparam LOG_N  = 5;  // log2(32) for fixed N=32 twiddle ROM
+
+  // Twiddle ROM: W_32^k = cos(-2*pi*k/32) + j*sin(-2*pi*k/32), Q19.12 fixed-point
+  // Address = k[3:0] << (LOG_N - stage), valid range 0..15 for stage 1..5 and k 0..2^(stage-1)-1
+  reg  signed [31:0]  tw_re, tw_im;  // Combinational outputs of the twiddle ROM case statement
+
+
+  always @(*) begin
+  case (stage)
+
+    // ================= Stage 1 =================
+    5'd1: begin
+      case (k)
+        0: begin tw_re = 32'h00001000; tw_im = 32'h00000000; end
+        default: begin tw_re = 32'h00001000; tw_im = 32'h00000000; end
+      endcase
+    end
+
+    // ================= Stage 2 =================
+    5'd2: begin
+      case (k)
+        0: begin tw_re = 32'h00001000; tw_im = 32'h00000000; end
+        1: begin tw_re = 32'h00000000; tw_im = 32'hFFFFF000; end
+        default: begin tw_re = 32'h00001000; tw_im = 32'h00000000; end
+      endcase
+    end
+
+    // ================= Stage 3 =================
+    5'd3: begin
+      case (k)
+        0: begin tw_re = 32'h00001000; tw_im = 32'h00000000; end
+        1: begin tw_re = 32'h00000B50; tw_im = 32'hFFFFF4B0; end
+        2: begin tw_re = 32'h00000000; tw_im = 32'hFFFFF000; end
+        3: begin tw_re = 32'hFFFFF4B0; tw_im = 32'hFFFFF4B0; end
+        default: begin tw_re = 32'h00001000; tw_im = 32'h00000000; end
+      endcase
+    end
+
+    // ================= Stage 4 =================
+    5'd4: begin
+      case (k)
+        0: begin tw_re = 32'h00001000; tw_im = 32'h00000000; end
+        1: begin tw_re = 32'h00000EC8; tw_im = 32'hFFFFF9E1; end
+        2: begin tw_re = 32'h00000B50; tw_im = 32'hFFFFF4B0; end
+        3: begin tw_re = 32'h0000061F; tw_im = 32'hFFFFF138; end
+        4: begin tw_re = 32'h00000000; tw_im = 32'hFFFFF000; end
+        5: begin tw_re = 32'hFFFFF9E1; tw_im = 32'hFFFFF138; end
+        6: begin tw_re = 32'hFFFFF4B0; tw_im = 32'hFFFFF4AF; end
+        7: begin tw_re = 32'hFFFFF138; tw_im = 32'hFFFFF9DF; end
+        default: begin tw_re = 32'h00001000; tw_im = 32'h00000000; end
+      endcase
+    end
+
+    // ================= Stage 5 =================
+    5'd5: begin
+      case (k)
+        0:  begin tw_re = 32'h00001000; tw_im = 32'h00000000; end
+        1:  begin tw_re = 32'h00000FB1; tw_im = 32'hFFFFFCE1; end
+        2:  begin tw_re = 32'h00000EC7; tw_im = 32'hFFFFF9E0; end
+        3:  begin tw_re = 32'h00000D4C; tw_im = 32'hFFFFF71C; end
+        4:  begin tw_re = 32'h00000B4E; tw_im = 32'hFFFFF4AF; end
+        5:  begin tw_re = 32'h000008E1; tw_im = 32'hFFFFF2B2; end
+        6:  begin tw_re = 32'h0000061C; tw_im = 32'hFFFFF138; end
+        7:  begin tw_re = 32'h0000031B; tw_im = 32'hFFFFF04F; end
+        8:  begin tw_re = 32'hFFFFFFFC; tw_im = 32'hFFFFF001; end
+        9:  begin tw_re = 32'hFFFFFCDD; tw_im = 32'hFFFFF050; end
+        10: begin tw_re = 32'hFFFFF9DD; tw_im = 32'hFFFFF13A; end
+        11: begin tw_re = 32'hFFFFF719; tw_im = 32'hFFFFF2B5; end
+        12: begin tw_re = 32'hFFFFF4AD; tw_im = 32'hFFFFF4B3; end
+        13: begin tw_re = 32'hFFFFF2B0; tw_im = 32'hFFFFF720; end
+        14: begin tw_re = 32'hFFFFF136; tw_im = 32'hFFFFF9E4; end
+        15: begin tw_re = 32'hFFFFF04D; tw_im = 32'hFFFFFCE4; end
+        default: begin tw_re = 32'h00001000; tw_im = 32'h00000000; end
+      endcase
+    end
+
+    // ================= Default =================
+    default: begin
+      tw_re = 32'h00001000;
+      tw_im = 32'h00000000;
+    end
+
+  endcase
+end
 
   /*----------------------------------------------------------------------------------------
         Iterative (in-place) Cooley-Tukey FFT algorithm - MOORE FSM
@@ -104,11 +180,8 @@ module accelerator_fft #(
       if (enable_accel)
         if (number_data[LOG_MAX_N-1:1] == 0)
           next_state = FINISH;  // If number_data < 2, finish FFT as the input does not change
-        else next_state = READ_W_M_RE;
+        else next_state = BUTTERFLY_READ_1_RE;
       else next_state = INIT;
-      READ_W_M_RE: next_state = READ_W_M_IM;  // Initiate a memory read for the real part of W_M
-      READ_W_M_IM:
-      next_state = BUTTERFLY_READ_1_RE;  // Initiate a memory read for the imaginary part of W_M
       BUTTERFLY_READ_1_RE:
       next_state = BUTTERFLY_READ_1_IM;  // Initiate a memory read for the real part X[base+k]
       BUTTERFLY_READ_1_IM:
@@ -126,7 +199,7 @@ module accelerator_fft #(
       next_state = BUTTERFLY_WRITE_2_IM;  // Initiate a memory write for the real part of X[base+k+half]
       BUTTERFLY_WRITE_2_IM:                                     // Initiate a memory write for the imaginary part of X[base+k+half] and update for loops variables
       if (butterfly_loop_finished && base_loop_finished && stage_loop_finished) next_state = FINISH;
-      else if (butterfly_loop_finished && base_loop_finished) next_state = READ_W_M_RE;
+      else if (butterfly_loop_finished && base_loop_finished) next_state = BUTTERFLY_READ_1_RE;
       else next_state = BUTTERFLY_READ_1_RE;
       FINISH:
       if (!enable_accel)  // Disable the accelerator to start a new FFT
@@ -145,13 +218,9 @@ module accelerator_fft #(
       half <= 'b1;
       // Base loop -- pre-initialization of loop variables corresponding to the first iteration of the loop
       base <= '0;
-      w_re <= 'b1 << SCALE;
-      w_im <= '0;
       // Butterfly loop -- pre-initialization of loop variables corresponding to the first iteration of the loop
       k <= '0;
       // Reset input/output FSM registers
-      w_m_re <= '0;
-      w_m_im <= '0;
       u_re <= '0;
       u_im <= '0;
       v_re <= '0;
@@ -171,13 +240,9 @@ module accelerator_fft #(
           half <= 'b1;
           // Base loop
           base <= '0;
-          w_re <= 'b1 << SCALE;
-          w_im <= '0;
           // Butterfly loop
           k <= '0;
           // Reset input/output FSM registers
-          w_m_re <= '0;
-          w_m_im <= '0;
           u_re <= '0;
           u_im <= '0;
           v_re <= '0;
@@ -188,12 +253,6 @@ module accelerator_fft #(
           o_im <= '0;
           // FSM accelerator flag
           fft_finished <= '0;
-        end
-        READ_W_M_RE: begin
-          w_m_re <= accel_mem_rdata;
-        end
-        READ_W_M_IM: begin
-          w_m_im <= accel_mem_rdata;
         end
         BUTTERFLY_READ_1_RE: begin
           u_re <= accel_mem_rdata;
@@ -212,8 +271,6 @@ module accelerator_fft #(
           e_im <= u_im + t_im;
           o_re <= u_re - t_re;
           o_im <= u_im - t_im;
-          w_re <= w_re_comb;
-          w_im <= w_im_comb;
         end
         BUTTERFLY_WRITE_1_RE: ;  // Do nothing
         BUTTERFLY_WRITE_1_IM: ;  // Do nothing
@@ -225,16 +282,12 @@ module accelerator_fft #(
             m <= 1 << next_stage;
             half <= 1 << stage;
             // Reset base loop
-            w_re <= 'b1 << SCALE;
-            w_im <= '0;
             base <= '0;
             // Reset butterfly loop
             k <= '0;
           end else if (butterfly_loop_finished) begin
             // Do nothing for state loop
             // Increment base loop
-            w_re <= 'b1 << SCALE;
-            w_im <= '0;
             base <= next_base;
             // Reset butterfly loop
             k <= '0;
@@ -254,7 +307,7 @@ module accelerator_fft #(
   end
 
   // Combinational logic for current state output computation
-  assign start_input_address = fft_stages << 1;  // Each complex number uses 2 memory locations
+  assign start_input_address = 0;  // FFT data starts at address 0; twiddles are now in the ROM
   assign mem_addr_base_k = (base + k) << 1;
   assign mem_addr_base_k_plus_half = (base + k + half) << 1;
 
@@ -266,17 +319,9 @@ module accelerator_fft #(
     accel_mem_addr = '0;
     t_re = '0;
     t_im = '0;
-    w_re_comb = '0;
-    w_im_comb = '0;
 
     case (state_reg)
       INIT: ;  // Nothing to do for this state
-      READ_W_M_RE: begin
-        accel_mem_addr = (stage - 1) << 1;  // Each complex number uses 2 memory locations
-      end
-      READ_W_M_IM: begin
-        accel_mem_addr = ((stage - 1) << 1) + 1;
-      end
       BUTTERFLY_READ_1_RE: begin
         accel_mem_addr = start_input_address + mem_addr_base_k;
       end
@@ -290,10 +335,8 @@ module accelerator_fft #(
         accel_mem_addr = start_input_address + mem_addr_base_k_plus_half + 1;
       end
       BUTTERFLY_COMPUTE: begin
-        t_re = (v_re * w_re - v_im * w_im) >>> SCALE;  // t_re = Re(w * X[base + k + half]) 
-        t_im = (v_re * w_im + v_im * w_re) >>> SCALE;  // t_im = Im(w * X[base + k + half])
-        w_re_comb = (w_re * w_m_re - w_im * w_m_im) >>> SCALE;  // w_re_comb = Re(w * w_m)
-        w_im_comb = (w_re * w_m_im + w_im * w_m_re) >>> SCALE;  // w_im_comb = Im(w * w_m)
+        t_re = (v_re * tw_re - v_im * tw_im) >>> SCALE;  // t_re = Re(tw * X[base + k + half])
+        t_im = (v_re * tw_im + v_im * tw_re) >>> SCALE;  // t_im = Im(tw * X[base + k + half])
       end
       BUTTERFLY_WRITE_1_RE: begin
         accel_mem_wstrb = 4'b1111;
