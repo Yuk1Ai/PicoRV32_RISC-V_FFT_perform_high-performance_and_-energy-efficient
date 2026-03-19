@@ -73,8 +73,7 @@ module accelerator_fft #(
   localparam SCALE = 12;  // Number of bits to right shift the multiplication results
   localparam LOG_N  = 5;  // log2(32) for fixed N=32 twiddle ROM
 
-  // Twiddle ROM: W_32^k = cos(-2*pi*k/32) + j*sin(-2*pi*k/32), Q19.12 fixed-point
-  // Address = k[3:0] << (LOG_N - stage), valid range 0..15 for stage 1..5 and k 0..2^(stage-1)-1
+  // Twiddle ROM: W_32^k = cos(-2*pi*k/32) + j*sin(-2*pi*k/32)
   reg  signed [31:0]  tw_re, tw_im;  // Combinational outputs of the twiddle ROM case statement
 
 
