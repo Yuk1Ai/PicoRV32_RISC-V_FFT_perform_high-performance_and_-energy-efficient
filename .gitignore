@@ -1,0 +1,22 @@
+# Ignore everything
+*
+#Allow the .gitignore file
+!.gitignore
+
+# Allow directories
+!*/
+
+# HDL files
+!*.v
+!*.sv
+
+
+# Scripts
+!*.tcl
+!*.py
+!*.sh
+
+# Docs
+!README.md
+!*.md
+
