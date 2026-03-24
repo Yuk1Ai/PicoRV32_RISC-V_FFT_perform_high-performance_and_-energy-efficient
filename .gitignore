@@ -15,6 +15,7 @@
 !*.tcl
 !*.py
 !*.sh
+!*.pyc
 
 # Docs
 !README.md
@@ -23,3 +24,10 @@
 #C files
 !*.c
 !*.h
+
+!*.elf
+!*.hex
+!*.wav
+!*.txt
+!Makefile
+!*.ld
