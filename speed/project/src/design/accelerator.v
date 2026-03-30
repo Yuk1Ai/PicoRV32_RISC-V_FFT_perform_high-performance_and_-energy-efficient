@@ -78,17 +78,6 @@ module accelerator (
   wire [LOG_MAX_N-1:0] number_data;
   wire [LOG_MAX_FFT_STAGES-1:0] fft_stages;
 
-  /// Define signals for the accelerator MEMORY
-  wire [ADDR_WIDTH-1:0] mem_addr;
-  wire [31:0] mem_rdata;
-  wire [31:0] mem_wdata;
-  wire [3:0] mem_wstrb;
-
-  // Define access signal on the accelerator MEMORY coming from the accelerator itself.
-  wire [3:0] accel_mem_wstrb;
-  wire [31:0] accel_mem_wdata;
-  wire [31:0] accel_mem_addr;
-
   // Define MEMORY/CONF access signal coming from the IOMEM(e.g. PICORV32)
   wire iomem_access_accelerator;  // Whether the PICO tries to access the accelerator
   wire iomem_access_conf;  // Whether the PICO tries to access the configuration registers
@@ -102,21 +91,38 @@ module accelerator (
   wire [NUM_REGS_WIDTH-1:0] iomem_accel_addr;  // Accelerator Register Address
 
   /*----------------------------------------------------------------------------------------
-        MEMORY AND ACCELERATOR
+        MEMORY AND ACCELERATOR 
     ----------------------------------------------------------------------------------------*/
-  // Instantiate the MEMORY of the accelerator
-  accelerator_mem #(
+  // Dual-port memory signals
+  wire [ADDR_WIDTH-1:0] mem_addr_a;    // Port A: FFT reads
+  wire [31:0] mem_rdata_a;
+  wire [3:0]  fft_mem_wstrb_b;         // Port B: FFT writes
+  wire [ADDR_WIDTH-1:0] fft_mem_addr_b;
+  wire [31:0] fft_mem_wdata_b;
+  wire [31:0] mem_rdata_b;
+  
+  // Port B muxing: CPU access vs FFT writes
+  wire [3:0]  mem_wstrb_b;
+  wire [ADDR_WIDTH-1:0] mem_addr_b;
+  wire [31:0] mem_wdata_b;
+
+  // Instantiate dual-port memory
+  accelerator_mem_dp #(
       .MEM_DEPTH(MEM_DEPTH)
   ) mem (
-      .clk  (clk),
-      .wen  (mem_wstrb),
-      .addr (mem_addr),
-      .wdata(mem_wdata),
-      .rdata(mem_rdata)
+      .clk     (clk),
+      // Port A - FFT reads
+      .addr_a  (mem_addr_a),
+      .rdata_a (mem_rdata_a),
+      // Port B - FFT writes + CPU access
+      .wen_b   (mem_wstrb_b),
+      .addr_b  (mem_addr_b),
+      .wdata_b (mem_wdata_b),
+      .rdata_b (mem_rdata_b)
   );
 
-  // Instantiate the FFT accelerator
-  accelerator_fft #(
+  // Instantiate pipelined FFT accelerator
+  accelerator_fft_pipelined #(
       .LOG_MAX_N (LOG_MAX_N),
       .MEM_WIDTH (32),
       .ADDR_WIDTH(ADDR_WIDTH)
@@ -130,13 +136,22 @@ module accelerator (
       .number_data(number_data),
       .fft_stages (fft_stages[LOG_MAX_FFT_STAGES-1:0]),
 
-      .accel_mem_wstrb(accel_mem_wstrb),
-      .accel_mem_rdata(mem_rdata),
-      .accel_mem_wdata(accel_mem_wdata),
-      .accel_mem_addr (accel_mem_addr),
+      // Port A - reads
+      .mem_addr_a  (mem_addr_a),
+      .mem_rdata_a (mem_rdata_a),
+      
+      // Port B - writes
+      .mem_wstrb_b (fft_mem_wstrb_b),
+      .mem_addr_b  (fft_mem_addr_b),
+      .mem_wdata_b (fft_mem_wdata_b),
 
       .fft_finished(finished_accel)
   );
+  
+  // Port B arbitration: CPU has priority when accessing memory
+  assign mem_addr_b  = iomem_access_mem ? {10'b0, iomem_addr[23:2] - NUM_REGS} : fft_mem_addr_b;
+  assign mem_wdata_b = iomem_access_mem ? iomem_wdata : fft_mem_wdata_b;
+  assign mem_wstrb_b = iomem_access_mem ? iomem_wstrb : fft_mem_wstrb_b;
 
   /*----------------------------------------------------------------------------------------
         INTERFACE LOGIC
@@ -153,14 +168,9 @@ module accelerator (
 
   // Select MEMORY or CONFIGURATION for the IOMEM interface
   assign iomem_ready                  = iomem_access_conf ? iomem_conf_ready : (iomem_access_mem ? iomem_mem_ready : 1'b0);
-  assign iomem_rdata                  = iomem_access_conf ? iomem_conf_rdata : (iomem_access_mem ? mem_rdata : 32'b0);
+  assign iomem_rdata                  = iomem_access_conf ? iomem_conf_rdata : (iomem_access_mem ? mem_rdata_b : 32'b0);
 
   assign iomem_accel_addr = iomem_addr >> 2;
-  assign mem_addr = iomem_access_mem ? {10'b0, iomem_addr[23:2] - NUM_REGS} : accel_mem_addr;
-
-  // Select IOMEM or ACCELERATOR to access the MEMORY for write operation
-  assign mem_wdata = iomem_access_mem ? iomem_wdata : accel_mem_wdata;
-  assign mem_wstrb = iomem_access_mem ? iomem_wstrb : accel_mem_wstrb;
 
   // Manage the configuration register accesses.
   always @(posedge clk) begin

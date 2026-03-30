@@ -15,6 +15,8 @@ vmap work ${workLib}
 vlog /data/Cadence/gpdk045_v60/Synopsys_sram/saed32sram.v
 vlog ../src/design/accelerator.v \
      ../src/design/accelerator_fft.v \
+     ../src/design/accelerator_fft_p1.v \
+     ../src/design/accelerator_fft_p2.v \
      ../src/design/accelerator_mem.v \
      ../src/design/picosoc.v \
      ../src/design/spimemio.v \
@@ -31,4 +33,4 @@ vlog -sv ../src/testbench/tb_et4351.sv +incdir+../src/ +define+BEHAV=1 -timescal
 # Command only mode:
 vsim testbench -c -do ./scripts/run.cmd -t 10ns +firmware=../firmware/accel_audio.hex +fft_data=../firmware/fft_data.hex +is_sim_behav=1
 # GUI mode:
-# vsim testbench -voptargs=+acc -do ./scripts/run.cmd -t 10ns +firmware=../firmware/accel_audio.hex +fft_data=../firmware/fft_data.hex
+#vsim testbench -voptargs=+acc -do ./scripts/run.cmd -t 10ns +firmware=../firmware/accel_audio.hex +fft_data=../firmware/fft_data.hex
