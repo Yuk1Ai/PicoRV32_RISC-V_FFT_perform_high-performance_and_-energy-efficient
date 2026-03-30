@@ -86,9 +86,10 @@ module accelerator (
     // Use addr[2] to steer CPU write strobe to the upper or lower 32 bits
     wire [7:0] cpu_wen_a = iomem_addr[2] ? {iomem_wstrb, 4'b0} : {4'b0, iomem_wstrb};
 
+    wire [NUM_REGS_WIDTH-1:0] iomem_accel_addr;
     assign iomem_accel_addr = iomem_addr[NUM_REGS_WIDTH+1:2];
     assign iomem_ready = iomem_access_conf ? iomem_conf_ready : (iomem_access_mem ? iomem_mem_ready : 1'b0);
-    wire [NUM_REGS_WIDTH-1:0] iomem_accel_addr;
+    
     
     // Multiplex CPU read: Select Low (Real) or High (Imag) 32-bits
     assign iomem_rdata = iomem_access_conf ? iomem_conf_rdata : 
