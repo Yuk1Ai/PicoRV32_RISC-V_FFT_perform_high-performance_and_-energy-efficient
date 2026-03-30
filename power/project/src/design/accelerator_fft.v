@@ -16,10 +16,10 @@ module accelerator_fft #(
     input  wire [LOG_MAX_FFT_STAGES-1:0] fft_stages,          // Number of FFT stages required for the number of data provided
 
     // Memory inputs/outputs
-    output reg  [ 4-1:0] accel_mem_wstrb,
-    input  wire [32-1:0] accel_mem_rdata,
-    output reg  [32-1:0] accel_mem_wdata,
-    output reg  [32-1:0] accel_mem_addr,
+    output reg [7:0] accel_mem_wen_a, accel_mem_wen_b,
+    output reg [ADDR_WIDTH-1:0] accel_mem_addr_a, accel_mem_addr_b,
+    output reg [63:0] accel_mem_wdata_a, accel_mem_wdata_b,
+    input  wire [63:0] accel_mem_rdata_a, accel_mem_rdata_b,
 
     // Data output
     output reg fft_finished
@@ -27,21 +27,15 @@ module accelerator_fft #(
   /*----------------------------------------------------------------------------------------
         Define FSM states and inner variables
     ----------------------------------------------------------------------------------------*/
-  parameter INIT               = 4'd0;
-  parameter BUTTERFLY_READ_1_RE = 4'd1;
-  parameter BUTTERFLY_READ_1_IM = 4'd2;
-  parameter BUTTERFLY_READ_2_RE = 4'd3;
-  parameter BUTTERFLY_READ_2_IM = 4'd4;
-  parameter BUTTERFLY_COMPUTE   = 4'd5;
-  parameter BUTTERFLY_WRITE_1_RE = 4'd6;
-  parameter BUTTERFLY_WRITE_1_IM = 4'd7;
-  parameter BUTTERFLY_WRITE_2_RE = 4'd8;
-  parameter BUTTERFLY_WRITE_2_IM = 4'd9;
-  parameter FINISH               = 4'd10;
+  parameter INIT              = 3'd0;
+  parameter BUTTERFLY_READ    = 3'd1; // Reads both U and V in one cycle
+  parameter BUTTERFLY_COMPUTE = 3'd2;
+  parameter BUTTERFLY_WRITE   = 3'd3; // Writes both E and O in one cycle
+  parameter FINISH            = 3'd4;
 
   // Define state registers and next_state wires
-  reg [3:0] state_reg;
-  reg [3:0] next_state;  // THIS IS A WIRE. REG BECAUSE USED INSIDE AN ALWAYS BLOCK.
+  reg [2:0] state_reg;
+  reg [2:0] next_state;  // THIS IS A WIRE. REG BECAUSE USED INSIDE AN ALWAYS BLOCK.
 
   // Define FFT variables
   // Registers
@@ -58,6 +52,8 @@ module accelerator_fft #(
   reg signed [MEM_WIDTH-1:0] e_im;  // Imaginary part of e = u + t
   reg signed [MEM_WIDTH-1:0] o_re;  // Real part of o = u - t
   reg signed [MEM_WIDTH-1:0] o_im;  // Imaginary part of o = u - t
+
+  reg signed [63:0] t_re_full, t_im_full;
 
   // Wires
   wire [LOG_MAX_FFT_STAGES-1:0] next_stage;
@@ -167,7 +163,7 @@ end
 
   // Combinational logic for next state computation
   assign butterfly_loop_finished = next_k == half;
-  assign base_loop_finished = next_base == number_data;  // Only if N is a power of 2 number
+  assign base_loop_finished = next_base >= number_data;  // Only if N is a power of 2 number
   assign stage_loop_finished = stage == fft_stages;
   assign next_k = k + 1;
   assign next_base = base + m;
@@ -179,27 +175,16 @@ end
       if (enable_accel)
         if (number_data[LOG_MAX_N-1:1] == 0)
           next_state = FINISH;  // If number_data < 2, finish FFT as the input does not change
-        else next_state = BUTTERFLY_READ_1_RE;
+        else next_state = BUTTERFLY_READ;
       else next_state = INIT;
-      BUTTERFLY_READ_1_RE:
-      next_state = BUTTERFLY_READ_1_IM;  // Initiate a memory read for the real part X[base+k]
-      BUTTERFLY_READ_1_IM:
-      next_state = BUTTERFLY_READ_2_RE;  // Initiate a memory read for the imaginary part X[base+k]
-      BUTTERFLY_READ_2_RE:
-      next_state = BUTTERFLY_READ_2_IM;  // Initiate a memory read for the real part X[base+k+half]
-      BUTTERFLY_READ_2_IM:
+      BUTTERFLY_READ:
       next_state = BUTTERFLY_COMPUTE;      // Initiate a memory read for the imaginary part X[base+k+half]
-      BUTTERFLY_COMPUTE: next_state = BUTTERFLY_WRITE_1_RE;  // Compute the butterfly
-      BUTTERFLY_WRITE_1_RE:
-      next_state = BUTTERFLY_WRITE_1_IM;  // Initiate a memory write for the real part of X[base+k]
-      BUTTERFLY_WRITE_1_IM:
-      next_state = BUTTERFLY_WRITE_2_RE;  // Initiate a memory write for the imaginary part of X[base+k]
-      BUTTERFLY_WRITE_2_RE:
-      next_state = BUTTERFLY_WRITE_2_IM;  // Initiate a memory write for the real part of X[base+k+half]
-      BUTTERFLY_WRITE_2_IM:                                     // Initiate a memory write for the imaginary part of X[base+k+half] and update for loops variables
+      BUTTERFLY_COMPUTE: next_state = BUTTERFLY_WRITE;  // Compute the butterfly
+      BUTTERFLY_WRITE: begin
       if (butterfly_loop_finished && base_loop_finished && stage_loop_finished) next_state = FINISH;
-      else if (butterfly_loop_finished && base_loop_finished) next_state = BUTTERFLY_READ_1_RE;
-      else next_state = BUTTERFLY_READ_1_RE;
+      else if (butterfly_loop_finished && base_loop_finished) next_state = BUTTERFLY_READ;
+      else next_state = BUTTERFLY_READ;
+      end
       FINISH:
       if (!enable_accel)  // Disable the accelerator to start a new FFT
         next_state = INIT;
@@ -210,71 +195,27 @@ end
 
   // Sequential logic based on the current state
   always @(posedge clk) begin
-    if (reset_accel) begin  // Reset registers
-      // Stage loop -- pre-initialization of loop variables corresponding to the first iteration of the loop
-      stage <= 'b1;
-      m <= 'd2;
-      half <= 'b1;
-      // Base loop -- pre-initialization of loop variables corresponding to the first iteration of the loop
-      base <= '0;
-      // Butterfly loop -- pre-initialization of loop variables corresponding to the first iteration of the loop
-      k <= '0;
-      // Reset input/output FSM registers
-      u_re <= '0;
-      u_im <= '0;
-      v_re <= '0;
-      v_im <= '0;
-      e_re <= '0;
-      e_im <= '0;
-      o_re <= '0;
-      o_im <= '0;
-      // FSM accelerator flag
-      fft_finished <= '0;
+    if (reset_accel || (state_reg == INIT)) begin
+            stage <= 1; m <= 2; half <= 1; base <= 0; k <= 0;
+            fft_finished <= 0;
     end else begin
       case (state_reg)
-        INIT: begin  // Reset registers
-          // Stage loop
-          stage <= 'b1;
-          m <= 'd2;
-          half <= 'b1;
-          // Base loop
-          base <= '0;
-          // Butterfly loop
-          k <= '0;
-          // Reset input/output FSM registers
-          u_re <= '0;
-          u_im <= '0;
-          v_re <= '0;
-          v_im <= '0;
-          e_re <= '0;
-          e_im <= '0;
-          o_re <= '0;
-          o_im <= '0;
-          // FSM accelerator flag
-          fft_finished <= '0;
-        end
-        BUTTERFLY_READ_1_RE: begin
-          u_re <= accel_mem_rdata;
-        end
-        BUTTERFLY_READ_1_IM: begin
-          u_im <= accel_mem_rdata;
-        end
-        BUTTERFLY_READ_2_RE: begin
-          v_re <= accel_mem_rdata;
-        end
-        BUTTERFLY_READ_2_IM: begin
-          v_im <= accel_mem_rdata;  // v_im = Im(X[base + k + half])
+        BUTTERFLY_READ: begin
+            u_re <= accel_mem_rdata_a[31:0];
+            u_im <= accel_mem_rdata_a[63:32];
+            v_re <= accel_mem_rdata_b[31:0];
+            v_im <= accel_mem_rdata_b[63:32];
         end
         BUTTERFLY_COMPUTE: begin
-          e_re <= u_re + t_re;
-          e_im <= u_im + t_im;
-          o_re <= u_re - t_re;
-          o_im <= u_im - t_im;
+          t_re_full = (v_re * tw_re - v_im * tw_im);
+          t_im_full = (v_re * tw_im + v_im * tw_re);
+          // e = u + t, o = u - t (12-bit shift)
+          e_re <= u_re + (t_re_full >>> 12);
+          e_im <= u_im + (t_im_full >>> 12);
+          o_re <= u_re - (t_re_full >>> 12);
+          o_im <= u_im - (t_im_full >>> 12);
         end
-        BUTTERFLY_WRITE_1_RE: ;  // Do nothing
-        BUTTERFLY_WRITE_1_IM: ;  // Do nothing
-        BUTTERFLY_WRITE_2_RE: ;  // Do nothing
-        BUTTERFLY_WRITE_2_IM: begin
+        BUTTERFLY_WRITE: begin
           if (butterfly_loop_finished && base_loop_finished) begin
             // Increment state loop
             stage <= next_stage;
@@ -305,60 +246,12 @@ end
     end
   end
 
-  // Combinational logic for current state output computation
-  assign start_input_address = 0;  // FFT data starts at address 0; twiddles are now in the ROM
-  assign mem_addr_base_k = (base + k) << 1;
-  assign mem_addr_base_k_plus_half = (base + k + half) << 1;
-
   always @(*) begin
-    // Important: If the 'case' block does not contain all possibilities for a 
-    // combinational logic, set default values to avoid introducing latches.
-    accel_mem_wstrb = 4'b0000;
-    accel_mem_wdata = '0;
-    accel_mem_addr = '0;
-    t_re = '0;
-    t_im = '0;
-
-    case (state_reg)
-      INIT: ;  // Nothing to do for this state
-      BUTTERFLY_READ_1_RE: begin
-        accel_mem_addr = start_input_address + mem_addr_base_k;
-      end
-      BUTTERFLY_READ_1_IM: begin
-        accel_mem_addr = start_input_address + mem_addr_base_k + 1;
-      end
-      BUTTERFLY_READ_2_RE: begin
-        accel_mem_addr = start_input_address + mem_addr_base_k_plus_half;
-      end
-      BUTTERFLY_READ_2_IM: begin
-        accel_mem_addr = start_input_address + mem_addr_base_k_plus_half + 1;
-      end
-      BUTTERFLY_COMPUTE: begin
-        t_re = (v_re * tw_re - v_im * tw_im) >>> SCALE;  // t_re = Re(tw * X[base + k + half])
-        t_im = (v_re * tw_im + v_im * tw_re) >>> SCALE;  // t_im = Im(tw * X[base + k + half])
-      end
-      BUTTERFLY_WRITE_1_RE: begin
-        accel_mem_wstrb = 4'b1111;
-        accel_mem_addr  = start_input_address + mem_addr_base_k;
-        accel_mem_wdata = e_re;
-      end
-      BUTTERFLY_WRITE_1_IM: begin
-        accel_mem_wstrb = 4'b1111;
-        accel_mem_addr  = start_input_address + mem_addr_base_k + 1;
-        accel_mem_wdata = e_im;
-      end
-      BUTTERFLY_WRITE_2_RE: begin
-        accel_mem_wstrb = 4'b1111;
-        accel_mem_addr  = start_input_address + mem_addr_base_k_plus_half;
-        accel_mem_wdata = o_re;
-      end
-      BUTTERFLY_WRITE_2_IM: begin
-        accel_mem_wstrb = 4'b1111;
-        accel_mem_addr  = start_input_address + mem_addr_base_k_plus_half + 1;
-        accel_mem_wdata = o_im;
-      end
-      FINISH: ;  // Nothing to do here
-      default: ;  // Do nothing as already defined at the top of the always block
-    endcase
-  end
+        accel_mem_addr_a = base + k;
+        accel_mem_addr_b = base + k + half;
+        accel_mem_wen_a  = (state_reg == BUTTERFLY_WRITE) ? 8'hFF : 8'h00;
+        accel_mem_wen_b  = (state_reg == BUTTERFLY_WRITE) ? 8'hFF : 8'h00;
+        accel_mem_wdata_a = {e_im, e_re};
+        accel_mem_wdata_b = {o_im, o_re};
+    end
 endmodule
