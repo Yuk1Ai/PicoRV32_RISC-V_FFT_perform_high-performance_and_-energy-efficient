@@ -209,10 +209,7 @@ always @(*) begin
         P1_READ_1_IM: p1_next_state = P1_READ_2_RE;
         P1_READ_2_RE: p1_next_state = P1_READ_2_IM;
         P1_READ_2_IM: p1_next_state = P1_MULTIPLY;
-        P1_MULTIPLY: begin
-            if (p1_mul_stage == 2'd2)
-                p1_next_state = P1_HANDOFF;
-        end
+        P1_MULTIPLY: p1_next_state = P1_HANDOFF;
         P1_HANDOFF: begin
             // Wait for P2 to accept data (P2 is idle or just finishing write)
             if (p2_state == P2_IDLE || p2_state == P2_WRITE_2_IM) begin
@@ -273,23 +270,9 @@ always @(posedge clk) begin
             P1_READ_2_RE: p1_v_re <= mem_rdata_a;
             P1_READ_2_IM: p1_v_im <= mem_rdata_a;
             P1_MULTIPLY: begin
-                case (p1_mul_stage)
-                    2'd0: begin
-                        p1_mul_vre_twre <= p1_v_re * tw_re;
-                        p1_mul_vim_twim <= p1_v_im * tw_im;
-                        p1_mul_vre_twim <= p1_v_re * tw_im;
-                        p1_mul_vim_twre <= p1_v_im * tw_re;
-                        p1_mul_stage <= 2'd1;
-                    end
-                    2'd1: begin
-                        t_re_p1 <= (p1_mul_vre_twre - p1_mul_vim_twim) >>> SCALE;
-                        t_im_p1 <= (p1_mul_vre_twim + p1_mul_vim_twre) >>> SCALE;
-                        p1_mul_stage <= 2'd2;
-                    end
-                    2'd2: begin
-                        p1_data_ready <= 1;
-                    end
-                endcase
+                t_re_p1 <= (p1_v_re * tw_re - p1_v_im * tw_im) >>> SCALE;
+                t_im_p1 <= (p1_v_re * tw_im + p1_v_im * tw_re) >>> SCALE;
+                p1_data_ready <= 1;
             end
             P1_HANDOFF: begin
                 // When P2 accepts, latch loop variables and advance
