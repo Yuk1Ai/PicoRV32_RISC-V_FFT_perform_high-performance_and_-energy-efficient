@@ -204,16 +204,19 @@ always @(*) begin
             end
         end
         P1_READ: p1_next_state = P1_MULTIPLY;
-        P1_MULTIPLY: p1_next_state = P1_HANDOFF;
-        P1_HANDOFF: begin
-            // Wait for P2 to accept data (P2 is idle or just finishing write)
-            if (p2_state == P2_IDLE || p2_state == P2_WRITE_2_IM) begin
-                if (p1_all_done)
-                    p1_next_state = FINISH;
-                else
-                    p1_next_state = P1_READ;  // Continue to next butterfly
-            end
+        P1_MULTIPLY: begin
+            if (p1_all_done)
+                p1_next_state = FINISH;
+            else
+                p1_next_state = P1_READ;  // Continue to next butterfly
         end
+        // P1_HANDOFF: begin
+        //     // Wait for P2 to accept data (P2 is idle or just finishing write)
+        //         if (p1_all_done)
+        //             p1_next_state = FINISH;
+        //         else
+        //             p1_next_state = P1_READ;  // Continue to next butterfly
+        // end
         FINISH: begin
             if (!enable_accel)
                 p1_next_state = INIT;
@@ -241,6 +244,9 @@ always @(posedge clk) begin
         t_re_p1 <= '0; t_im_p1 <= '0;
         p1_data_ready <= '0;
         p1_all_butterflies_sent <= '0;
+        p1_half_out <= 0;
+        p1_base_out <= 0;
+        p1_k_out <= 0;
     end else begin
         case (p1_state)
             INIT: begin
@@ -257,36 +263,51 @@ always @(posedge clk) begin
                 u_im_p1 <= accel_mem_rdata_a[63:32];  
                 p1_v_re <= accel_mem_rdata_b[31:0];
                 p1_v_im <= accel_mem_rdata_b[63:32]; 
-                p1_data_ready <= 0;
+                p1_data_ready <= 1;  // Signal to P2 that data is ready for handoff
             end
             P1_MULTIPLY: begin
                 t_re_p1 <= (p1_v_re * tw_re - p1_v_im * tw_im) >>> SCALE;
                 t_im_p1 <= (p1_v_re * tw_im + p1_v_im * tw_re) >>> SCALE;
-                p1_data_ready <= 1;
-            end
-            P1_HANDOFF: begin
-                // When P2 accepts, latch loop variables and advance
-                if (p2_state == P2_IDLE || p2_state == P2_WRITE_2_IM) begin
-                    p1_data_ready <= 0;
-                    if (p1_all_done) begin
-                        p1_all_butterflies_sent <= 1;
+                p1_half_out <= p1_half;
+                p1_base_out <= p1_base;
+                p1_k_out <= p1_k;  
+                if (p1_all_done) begin
+                    p1_all_butterflies_sent <= 1;
+                end else begin
+                    // Advance to next butterfly
+                    if (p1_butterfly_done && p1_base_done) begin
+                        p1_stage <= p1_next_fft_stage;
+                        p1_m <= 1 << p1_next_fft_stage;
+                        p1_half <= 1 << p1_stage;
+                        p1_base <= 0;
+                        p1_k <= 0;
+                    end else if (p1_butterfly_done) begin
+                        p1_base <= p1_next_base;
+                        p1_k <= 0;
                     end else begin
-                        // Advance to next butterfly
-                        if (p1_butterfly_done && p1_base_done) begin
-                            p1_stage <= p1_next_fft_stage;
-                            p1_m <= 1 << p1_next_fft_stage;
-                            p1_half <= 1 << p1_stage;
-                            p1_base <= 0;
-                            p1_k <= 0;
-                        end else if (p1_butterfly_done) begin
-                            p1_base <= p1_next_base;
-                            p1_k <= 0;
-                        end else begin
-                            p1_k <= p1_next_k;
-                        end
+                        p1_k <= p1_next_k;
                     end
                 end
             end
+            // P1_HANDOFF: begin
+            //         if (p1_all_done) begin
+            //             p1_all_butterflies_sent <= 1;
+            //         end else begin
+            //             // Advance to next butterfly
+            //             if (p1_butterfly_done && p1_base_done) begin
+            //                 p1_stage <= p1_next_fft_stage;
+            //                 p1_m <= 1 << p1_next_fft_stage;
+            //                 p1_half <= 1 << p1_stage;
+            //                 p1_base <= 0;
+            //                 p1_k <= 0;
+            //             end else if (p1_butterfly_done) begin
+            //                 p1_base <= p1_next_base;
+            //                 p1_k <= 0;
+            //             end else begin
+            //                 p1_k <= p1_next_k;
+            //             end
+            //         end
+            // end
             FINISH: begin
                 p1_data_ready <= 0;
             end
@@ -300,23 +321,21 @@ FSM Output Logic (Combinational)
 always @(*) begin
     p1_mem_addr_a = '0;
     p1_mem_addr_b = '0;
-    p1_half_out = '0;
-    p1_base_out = '0;
-    p1_k_out = '0;
+    // p1_half_out = '0;
+    // p1_base_out = '0;
+    // p1_k_out = '0;
     
     case (p1_state)
         P1_READ: begin
             p1_mem_addr_a = p1_addr_base_k;
             p1_mem_addr_b = p1_addr_base_k_half;
         end
-        P1_HANDOFF: begin
-             if (p2_state == P2_IDLE || p2_state == P2_WRITE_2_IM) begin
-                // Latch loop variables for P2 to use BEFORE advancing
-                p1_half_out = p1_half;
-                p1_base_out = p1_base;
-                p1_k_out = p1_k;      
-             end
-        end
+        // P1_MULTIPLY: begin
+        //     // Latch loop variables for P2 to use BEFORE advancing
+        //     p1_half_out = p1_half;
+        //     p1_base_out = p1_base;
+        //     p1_k_out = p1_k;      
+        // end
         default: ;
     endcase
 end
