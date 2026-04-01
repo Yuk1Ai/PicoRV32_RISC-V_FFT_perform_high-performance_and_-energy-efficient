@@ -17,14 +17,17 @@ module accelerator_fft_pipelined #(
 
     // Memory inputs/outputs
 
-    // Port A - Read (P1 stage)
-    output wire [ADDR_WIDTH-1:0] mem_addr_a,
-    input  wire [31:0] mem_rdata_a,
+    // Port A - Read/Write
+    output wire [7:0] accel_mem_wen_a,
+    output wire [ADDR_WIDTH-1:0] accel_mem_addr_a,
+    output wire [63:0] accel_mem_wdata_a,
+    input  wire [63:0] accel_mem_rdata_a,
     
-    // Port B - Write (P2 stage)
-    output wire [3:0]  mem_wstrb_b,
-    output wire [ADDR_WIDTH-1:0] mem_addr_b,
-    output wire [31:0] mem_wdata_b,
+    // Port B - Read/Write
+    output wire [7:0] accel_mem_wen_b,
+    output wire [ADDR_WIDTH-1:0] accel_mem_addr_b,
+    output wire [63:0] accel_mem_wdata_b,
+    input  wire [63:0] accel_mem_rdata_b,
 
     // Data output
     output wire fft_finished
@@ -47,6 +50,17 @@ module accelerator_fft_pipelined #(
   wire [3:0] p1_state;
   wire [3:0] p2_state;
 
+  // Separate address buses from P1 and P2
+  wire [ADDR_WIDTH-1:0] p1_mem_addr_a, p1_mem_addr_b;
+  wire [ADDR_WIDTH-1:0] p2_mem_addr_a, p2_mem_addr_b;
+
+  // P2 state for write detection
+  localparam P2_WRITE = 4'd2;
+
+  // Multiplex addresses: P2 controls during write, P1 otherwise
+  assign accel_mem_addr_a = (p2_state == P2_WRITE) ? p2_mem_addr_a : p1_mem_addr_a;
+  assign accel_mem_addr_b = (p2_state == P2_WRITE) ? p2_mem_addr_b : p1_mem_addr_b;
+
 
 accelerator_fft_p1 #(
     .LOG_MAX_N(LOG_MAX_N),
@@ -65,8 +79,12 @@ accelerator_fft_p1 #(
     .fft_stages(fft_stages),
 
     // Memory Port A - Read
-    .mem_addr_a(mem_addr_a),
-    .mem_rdata_a(mem_rdata_a),
+    .p1_mem_addr_a(p1_mem_addr_a),
+    .accel_mem_rdata_a(accel_mem_rdata_a),
+
+    // Memory Port B - Read
+    .p1_mem_addr_b(p1_mem_addr_b),
+    .accel_mem_rdata_b(accel_mem_rdata_b),
 
     // Outputs to P2 stage
     .t_re_p1(t_re_internal),
@@ -103,10 +121,15 @@ accelerator_fft_p2 #(
     .number_data(number_data),
     .fft_stages(fft_stages),
 
+    // Memory Port A - Write
+    .accel_mem_wen_a(accel_mem_wen_a),
+    .p2_mem_addr_a(p2_mem_addr_a),
+    .accel_mem_wdata_a(accel_mem_wdata_a),
+    
     // Memory Port B - Write
-    .mem_wstrb_b(mem_wstrb_b),
-    .mem_addr_b(mem_addr_b),
-    .mem_wdata_b(mem_wdata_b),
+    .accel_mem_wen_b(accel_mem_wen_b),
+    .p2_mem_addr_b(p2_mem_addr_b),
+    .accel_mem_wdata_b(accel_mem_wdata_b),
 
     // Inputs from P1 stage
     .t_re_p2(t_re_internal),

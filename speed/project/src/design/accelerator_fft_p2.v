@@ -11,9 +11,15 @@ module accelerator_fft_p2 #(
     input wire [LOG_MAX_N-1:0] number_data,  // number_data is N in the algorithm
     input  wire [LOG_MAX_FFT_STAGES-1:0] fft_stages,          // Number of FFT stages required for the number of data provided
     
-    output reg  [3:0]  mem_wstrb_b,
-    output reg  [ADDR_WIDTH-1:0] mem_addr_b,
-    output reg  [31:0] mem_wdata_b,
+    // Memory Port A - Write
+    output reg  [7:0]  accel_mem_wen_a,
+    output reg  [ADDR_WIDTH-1:0] p2_mem_addr_a,
+    output reg  [63:0] accel_mem_wdata_a,
+
+    // Memory Port B - Write
+    output reg  [7:0]  accel_mem_wen_b,
+    output reg  [ADDR_WIDTH-1:0] p2_mem_addr_b,
+    output reg  [63:0] accel_mem_wdata_b,
 
     input wire signed [MEM_WIDTH-1:0] t_re_p2,
     input wire signed [MEM_WIDTH-1:0] t_im_p2,
@@ -41,14 +47,11 @@ module accelerator_fft_p2 #(
 ----------------------------------------------------------------------------------------*/
 localparam P2_IDLE        = 4'd0;
 localparam P2_COMPUTE     = 4'd1;
-localparam P2_WRITE_1_RE  = 4'd2;
-localparam P2_WRITE_1_IM  = 4'd3;
-localparam P2_WRITE_2_RE  = 4'd4;
-localparam P2_WRITE_2_IM  = 4'd5;
+localparam P2_WRITE       = 4'd2;
 localparam P2_DONE        = 4'd6;
 
 // P1 state constants for synchronization
-localparam P1_HANDOFF     = 4'd6;
+localparam P1_HANDOFF     = 4'd3;
 localparam P1_FINISH      = 4'd15;
 
 /*----------------------------------------------------------------------------------------
@@ -75,8 +78,8 @@ wire [ADDR_WIDTH-1:0] p2_addr_base_k_half;
 reg [3:0] p2_next_state;
 
 // Address calculations
-assign p2_addr_base_k = (p2_base + p2_k) << 1;
-assign p2_addr_base_k_half = (p2_base + p2_k + p2_half) << 1;
+assign p2_addr_base_k = (p2_base + p2_k);
+assign p2_addr_base_k_half = (p2_base + p2_k + p2_half);
 
 /*----------------------------------------------------------------------------------------
 FSM State Transition Logic
@@ -98,11 +101,8 @@ always @(*) begin
             else if (p1_state == P1_FINISH && p1_all_butterflies_sent)
                 p2_next_state = P2_DONE;
         end
-        P2_COMPUTE: p2_next_state = P2_WRITE_1_RE;
-        P2_WRITE_1_RE: p2_next_state = P2_WRITE_1_IM;
-        P2_WRITE_1_IM: p2_next_state = P2_WRITE_2_RE;
-        P2_WRITE_2_RE: p2_next_state = P2_WRITE_2_IM;
-        P2_WRITE_2_IM: begin
+        P2_COMPUTE: p2_next_state = P2_WRITE;
+        P2_WRITE: begin
             // Check for more data from P1
             if (p1_data_ready && p1_state == P1_HANDOFF)
                 p2_next_state = P2_COMPUTE;
@@ -156,10 +156,7 @@ always @(posedge clk) begin
                 p2_o_re <= p2_u_re - p2_t_re;
                 p2_o_im <= p2_u_im - p2_t_im;
             end
-            P2_WRITE_1_RE: ;
-            P2_WRITE_1_IM: ;
-            P2_WRITE_2_RE: ;
-            P2_WRITE_2_IM: begin
+            P2_WRITE: begin
                 // Latch next data if available
                 if (p1_data_ready && p1_state == P1_HANDOFF) begin
                     p2_u_re <= u_re_p2;
@@ -182,29 +179,20 @@ end
 FSM Output Logic (Combinational)
 ----------------------------------------------------------------------------------------*/
 always @(*) begin
-    mem_wstrb_b = 4'b0000;
-    mem_addr_b = 0;
-    mem_wdata_b = 0;
+    accel_mem_wen_a = '0;
+    accel_mem_wen_b = '0;
+    p2_mem_addr_a = '0;
+    p2_mem_addr_b = '0;
+    accel_mem_wdata_a = '0;
+    accel_mem_wdata_b = '0;
     case (p2_state)
-        P2_WRITE_1_RE: begin
-            mem_wstrb_b = 4'b1111;
-            mem_addr_b = p2_addr_base_k;
-            mem_wdata_b = p2_e_re;
-        end
-        P2_WRITE_1_IM: begin
-            mem_wstrb_b = 4'b1111;
-            mem_addr_b = p2_addr_base_k + 1;
-            mem_wdata_b = p2_e_im;
-        end
-        P2_WRITE_2_RE: begin
-            mem_wstrb_b = 4'b1111;
-            mem_addr_b = p2_addr_base_k_half;
-            mem_wdata_b = p2_o_re;
-        end
-        P2_WRITE_2_IM: begin
-            mem_wstrb_b = 4'b1111;
-            mem_addr_b = p2_addr_base_k_half + 1;
-            mem_wdata_b = p2_o_im;
+        P2_WRITE: begin
+            accel_mem_wen_a = 8'hFF;
+            accel_mem_wen_b = 8'hFF;
+            p2_mem_addr_a = p2_addr_base_k;
+            p2_mem_addr_b = p2_addr_base_k_half;
+            accel_mem_wdata_a = {p2_e_im, p2_e_re};
+            accel_mem_wdata_b = {p2_o_im, p2_o_re};
         end
         default: ;
     endcase

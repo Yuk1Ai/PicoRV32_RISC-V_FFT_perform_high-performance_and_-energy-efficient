@@ -11,8 +11,13 @@ module accelerator_fft_p1 #(
     input wire [LOG_MAX_N-1:0] number_data,  // number_data is N in the algorithm
     input  wire [LOG_MAX_FFT_STAGES-1:0] fft_stages,          // Number of FFT stages required for the number of data provided
 
-    input [31:0] mem_rdata_a,
-    output reg [ADDR_WIDTH-1:0] mem_addr_a,
+    //  Port A - Read
+    input [63:0] accel_mem_rdata_a,
+    output reg [ADDR_WIDTH-1:0] p1_mem_addr_a,
+
+    // Port B - Read
+    input [63:0] accel_mem_rdata_b,
+    output reg [ADDR_WIDTH-1:0] p1_mem_addr_b,
     
     output reg signed [MEM_WIDTH-1:0] t_re_p1,
     output reg signed [MEM_WIDTH-1:0] t_im_p1,
@@ -38,12 +43,9 @@ module accelerator_fft_p1 #(
     Define FSM states
 ----------------------------------------------------------------------------------------*/
 localparam INIT           = 4'd0;
-localparam P1_READ_1_RE   = 4'd1;
-localparam P1_READ_1_IM   = 4'd2;
-localparam P1_READ_2_RE   = 4'd3;
-localparam P1_READ_2_IM   = 4'd4;
-localparam P1_MULTIPLY    = 4'd5;
-localparam P1_HANDOFF     = 4'd6;  // Transfer data to P2
+localparam P1_READ        = 4'd1;
+localparam P1_MULTIPLY    = 4'd2;
+localparam P1_HANDOFF     = 4'd3;  // Transfer data to P2
 localparam FINISH         = 4'd15;
 
 // P2 state constants for synchronization
@@ -56,8 +58,6 @@ localparam SCALE = 12;
     Define registers and wires
 ----------------------------------------------------------------------------------------*/
 reg  signed [31:0]  tw_re, tw_im;  // Combinational outputs of the twiddle ROM case statement
-reg  signed [2*MEM_WIDTH-1:0]  p1_mul_vre_twre, p1_mul_vim_twim;
-reg  signed [2*MEM_WIDTH-1:0]  p1_mul_vre_twim, p1_mul_vim_twre;
 reg signed [MEM_WIDTH-1:0] p1_v_re;  // Real part of v = X[base + k + half]
 reg signed [MEM_WIDTH-1:0] p1_v_im;  // Imaginary part of v = X[base + k + half]
 
@@ -66,8 +66,6 @@ reg [LOG_MAX_N-1:0] p1_m;
 reg [LOG_MAX_N-2:0] p1_half;
 reg [LOG_MAX_N-1:0] p1_base;
 reg [LOG_MAX_N-2:0] p1_k;
-
-reg [1:0] p1_mul_stage;
 
 wire p1_butterfly_done, p1_base_done, p1_fft_stage_done, p1_all_done;
 
@@ -180,8 +178,8 @@ assign p1_fft_stage_done = p1_stage == fft_stages;
 assign p1_all_done = p1_butterfly_done && p1_base_done && p1_fft_stage_done;
 
 // Address calculations
-assign p1_addr_base_k = (p1_base + p1_k) << 1;
-assign p1_addr_base_k_half = (p1_base + p1_k + p1_half) << 1;
+assign p1_addr_base_k = (p1_base + p1_k);
+assign p1_addr_base_k_half = (p1_base + p1_k + p1_half);
 
 /*----------------------------------------------------------------------------------------
 FSM State Transition Logic
@@ -202,13 +200,10 @@ always @(*) begin
                 if (number_data[LOG_MAX_N-1:1] == 0)
                     p1_next_state = FINISH;
                 else
-                    p1_next_state = P1_READ_1_RE;
+                    p1_next_state = P1_READ;
             end
         end
-        P1_READ_1_RE: p1_next_state = P1_READ_1_IM;
-        P1_READ_1_IM: p1_next_state = P1_READ_2_RE;
-        P1_READ_2_RE: p1_next_state = P1_READ_2_IM;
-        P1_READ_2_IM: p1_next_state = P1_MULTIPLY;
+        P1_READ: p1_next_state = P1_MULTIPLY;
         P1_MULTIPLY: p1_next_state = P1_HANDOFF;
         P1_HANDOFF: begin
             // Wait for P2 to accept data (P2 is idle or just finishing write)
@@ -216,7 +211,7 @@ always @(*) begin
                 if (p1_all_done)
                     p1_next_state = FINISH;
                 else
-                    p1_next_state = P1_READ_1_RE;  // Continue to next butterfly
+                    p1_next_state = P1_READ;  // Continue to next butterfly
             end
         end
         FINISH: begin
@@ -243,9 +238,6 @@ always @(posedge clk) begin
         // Reset input/output FSM registers
         u_re_p1 <= '0; u_im_p1 <= '0;
         p1_v_re <= '0; p1_v_im <= '0;
-        p1_mul_stage <= '0;
-        p1_mul_vre_twre <= '0; p1_mul_vim_twim <= '0;
-        p1_mul_vre_twim <= '0; p1_mul_vim_twre <= '0;
         t_re_p1 <= '0; t_im_p1 <= '0;
         p1_data_ready <= '0;
         p1_all_butterflies_sent <= '0;
@@ -257,18 +249,16 @@ always @(posedge clk) begin
                 p1_half <= 1;
                 p1_base <= 0;
                 p1_k <= 0;
-                p1_mul_stage <= 0;
                 p1_data_ready <= 0;
                 p1_all_butterflies_sent <= 0;
             end
-            P1_READ_1_RE: begin
-                u_re_p1 <= mem_rdata_a;
-                p1_mul_stage <= 0;
+            P1_READ: begin
+                u_re_p1 <= accel_mem_rdata_a[31:0];
+                u_im_p1 <= accel_mem_rdata_a[63:32];  
+                p1_v_re <= accel_mem_rdata_b[31:0];
+                p1_v_im <= accel_mem_rdata_b[63:32]; 
                 p1_data_ready <= 0;
             end
-            P1_READ_1_IM: u_im_p1 <= mem_rdata_a;
-            P1_READ_2_RE: p1_v_re <= mem_rdata_a;
-            P1_READ_2_IM: p1_v_im <= mem_rdata_a;
             P1_MULTIPLY: begin
                 t_re_p1 <= (p1_v_re * tw_re - p1_v_im * tw_im) >>> SCALE;
                 t_im_p1 <= (p1_v_re * tw_im + p1_v_im * tw_re) >>> SCALE;
@@ -294,7 +284,6 @@ always @(posedge clk) begin
                         end else begin
                             p1_k <= p1_next_k;
                         end
-                        p1_mul_stage <= 0;
                     end
                 end
             end
@@ -309,16 +298,17 @@ end
 FSM Output Logic (Combinational)
 ----------------------------------------------------------------------------------------*/
 always @(*) begin
-    mem_addr_a = '0;
+    p1_mem_addr_a = '0;
+    p1_mem_addr_b = '0;
     p1_half_out = '0;
     p1_base_out = '0;
     p1_k_out = '0;
     
     case (p1_state)
-        P1_READ_1_RE: mem_addr_a = p1_addr_base_k;
-        P1_READ_1_IM: mem_addr_a = p1_addr_base_k + 1;
-        P1_READ_2_RE: mem_addr_a = p1_addr_base_k_half;
-        P1_READ_2_IM: mem_addr_a = p1_addr_base_k_half + 1;
+        P1_READ: begin
+            p1_mem_addr_a = p1_addr_base_k;
+            p1_mem_addr_b = p1_addr_base_k_half;
+        end
         P1_HANDOFF: begin
              if (p2_state == P2_IDLE || p2_state == P2_WRITE_2_IM) begin
                 // Latch loop variables for P2 to use BEFORE advancing
