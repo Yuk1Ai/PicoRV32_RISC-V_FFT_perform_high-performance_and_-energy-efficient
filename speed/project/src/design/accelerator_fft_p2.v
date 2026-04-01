@@ -136,13 +136,10 @@ always @(posedge clk) begin
         case (p2_state)
             P2_COMPUTE: begin
                 // Latch inputs from P1 at the start of the compute state
-                // p2_u_re <= u_re_p2;
-                // p2_u_im <= u_im_p2;
-                // p2_t_re <= t_re_p2;
-                // p2_t_im <= t_im_p2;
                 p2_half <= p1_half_in;
                 p2_base <= p1_base_in;
                 p2_k <= p1_k_in;
+                // Use the current t and u values for computation (these should be updated by P1 before this state)
                 p2_e_re <= u_re_p2 + t_re_p2;
                 p2_e_im <= u_im_p2 + t_im_p2;
                 p2_o_re <= u_re_p2 - t_re_p2;

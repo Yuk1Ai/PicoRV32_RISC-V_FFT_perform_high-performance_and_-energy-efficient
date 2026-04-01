@@ -289,25 +289,6 @@ always @(posedge clk) begin
                     end
                 end
             end
-            // P1_HANDOFF: begin
-            //         if (p1_all_done) begin
-            //             p1_all_butterflies_sent <= 1;
-            //         end else begin
-            //             // Advance to next butterfly
-            //             if (p1_butterfly_done && p1_base_done) begin
-            //                 p1_stage <= p1_next_fft_stage;
-            //                 p1_m <= 1 << p1_next_fft_stage;
-            //                 p1_half <= 1 << p1_stage;
-            //                 p1_base <= 0;
-            //                 p1_k <= 0;
-            //             end else if (p1_butterfly_done) begin
-            //                 p1_base <= p1_next_base;
-            //                 p1_k <= 0;
-            //             end else begin
-            //                 p1_k <= p1_next_k;
-            //             end
-            //         end
-            // end
             FINISH: begin
                 p1_data_ready <= 0;
             end
@@ -321,21 +302,12 @@ FSM Output Logic (Combinational)
 always @(*) begin
     p1_mem_addr_a = '0;
     p1_mem_addr_b = '0;
-    // p1_half_out = '0;
-    // p1_base_out = '0;
-    // p1_k_out = '0;
     
     case (p1_state)
         P1_READ: begin
             p1_mem_addr_a = p1_addr_base_k;
             p1_mem_addr_b = p1_addr_base_k_half;
         end
-        // P1_MULTIPLY: begin
-        //     // Latch loop variables for P2 to use BEFORE advancing
-        //     p1_half_out = p1_half;
-        //     p1_base_out = p1_base;
-        //     p1_k_out = p1_k;      
-        // end
         default: ;
     endcase
 end
