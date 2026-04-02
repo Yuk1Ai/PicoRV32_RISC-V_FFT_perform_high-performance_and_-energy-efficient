@@ -5,8 +5,16 @@
 // Define accelerator registers
 #define REG_CONFIG_AND_STATUS  (*(volatile uint32_t*)0x03000000)
 #define REG_NUMBER_OF_ENTRIES  (*(volatile uint32_t*)0x03000004)
-#define REG_NUMBER_OF_BITS     (*(volatile uint32_t*)0x03000008)
-#define ACCEL_SRAM_START_ADDR                        0x03000010
+#define REG_FFT_STAGES         (*(volatile uint32_t*)0x03000008)
+#define ACCEL_SRAM_START_ADDR  0x03000010
+
+// Flash layout:
+//   index 0 = total sample count (N = MAX_N_PER_FFT * chunks)
+//   index 1 = number of chunks
+//   index 2..11 = precomputed twiddle values written by the host
+//   index 12..   = input samples
+#define FLASH_TWIDDLE_WORDS    10
+#define FLASH_DATA_START_INDEX (2 + FLASH_TWIDDLE_WORDS)
 
 // Define accelerator control/status (CSR) bits
 #define MASK_CSR_RESET 1 << 0
@@ -21,20 +29,9 @@ static int read_dec_entry_from_accelerator_sram(int index) {
 	return (*(volatile int*)(sram_address));
 }
 
-static void preload_twiddles(int bits) {
-    // Due to the number of values stored at index 0 and the number
-    // of chunks stored at index 1, the twiddles start at index 2.
-    int flash_offset = 2;
-
-    for (int i = 0; i < 2 * bits; i++) {
-        uint32_t sram_address = ACCEL_SRAM_START_ADDR + i * 4;
-        (*(volatile int*)(sram_address)) = read_dec_entry_from_flash(flash_offset + i);
-    }
-}
-
 static void preload_input_chunk(int entries_per_chunk, int bits, int flash_offset) {
     for (int i = 0; i < entries_per_chunk; i++) {
-        uint32_t sram_address = ACCEL_SRAM_START_ADDR + (2 * bits + 2 * i) * 4;
+        uint32_t sram_address = ACCEL_SRAM_START_ADDR + (2 * i) * 4;
 
         int bit_reverse_i = bit_reverse(i, bits);
         (*(volatile int*)(sram_address)) = read_dec_entry_from_flash(flash_offset + bit_reverse_i);
@@ -44,55 +41,46 @@ static void preload_input_chunk(int entries_per_chunk, int bits, int flash_offse
     }
 }
 
-static void accelerated_fft(int n, int chunks, int bits) { 
-    // Initialize accelerator
+static void accelerated_fft(int n, int chunks, int bits) {
+    // Initialize accelerator registers
     REG_CONFIG_AND_STATUS = 0;
     REG_NUMBER_OF_ENTRIES = 0;
+    REG_FFT_STAGES = 0;
 
-    // Reset accelerator (this additional reset is necessary when processing multiple chunks)
-    REG_CONFIG_AND_STATUS = REG_CONFIG_AND_STATUS | MASK_CSR_RESET;  // Set reset bit
-    REG_CONFIG_AND_STATUS &= ~MASK_CSR_RESET; // Clear reset bit
+    // Reset accelerator before use
+    REG_CONFIG_AND_STATUS |= MASK_CSR_RESET;
+    REG_CONFIG_AND_STATUS &= ~MASK_CSR_RESET;
 
     int entries_per_chunk = n / chunks;
 
-    // Set number of entries
+    // Set number of entries and FFT stages for the chunk
     REG_NUMBER_OF_ENTRIES = entries_per_chunk;
+    REG_FFT_STAGES = bits;
 
-    // Set number of bits
-    REG_NUMBER_OF_BITS = bits;
-
-    // Load twiddles into accelerator SRAM before any accelerator enable.
-    // This transfer is not counted in the acceleration runtime window.
-    preload_twiddles(bits);
-
-    int flash_offset = 2 + 2 * bits;
+    // Skip the precomputed twiddle block in flash: hardware uses ROM twiddles.
+    int flash_offset = FLASH_DATA_START_INDEX;
 
     for (int chunk = 0; chunk < chunks; chunk++) {
-        // Re-arm the accelerator state machine and clear stale DONE before each chunk.
-        // This reset pulse is expected not to clear accelerator SRAM twiddle values.
+        // Re-arm the accelerator state machine for each chunk.
         REG_CONFIG_AND_STATUS |= MASK_CSR_RESET;
         REG_CONFIG_AND_STATUS &= ~MASK_CSR_RESET;
 
-        // Preload chunk data into accelerator SRAM before enabling the accelerator.
-        // All ROM-to-DUT transfers happen before the acceleration window.
         preload_input_chunk(entries_per_chunk, bits, flash_offset);
 
-        // Start accelerator after all data is in place.
+        // Start accelerator
         REG_CONFIG_AND_STATUS |= MASK_CSR_ENABLE;
 
-        // Wait for accelerator to finish. During this waiting period, we avoid flash/SRAM bus transfers.
+        // Wait for accelerator to finish
         while (!(REG_CONFIG_AND_STATUS & MASK_CSR_DONE));
 
-        // Disable accelerator once the operation is complete.
+        // Disable accelerator
         REG_CONFIG_AND_STATUS &= ~MASK_CSR_ENABLE;
 
         flash_offset += entries_per_chunk;
 
-        int sram_offset = 2 * bits;
-
         for (int i = 0; i < entries_per_chunk; i++) {
-            int real = read_dec_entry_from_accelerator_sram(sram_offset + 2 * i);
-            int imag = read_dec_entry_from_accelerator_sram(sram_offset + 2 * i + 1);
+            int real = read_dec_entry_from_accelerator_sram(2 * i);
+            int imag = read_dec_entry_from_accelerator_sram(2 * i + 1);
 
             print_str("  ");
             print_dec(real);
