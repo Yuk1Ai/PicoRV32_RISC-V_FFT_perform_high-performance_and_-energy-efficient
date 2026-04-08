@@ -25,13 +25,15 @@ set DESIGN           et4351
 set INPUT_PATH       "../src/"
 
 # Technology files
-set TECH_PATH        "/data/Cadence/gpdk045_v60/gsclib045_svt_v4.7/gsclib045_tech"
+set TECH_PATH        "/data/Cadence/gpdk045_v60/gsclib045_all_v4.7/gsclib045_tech"
 set TECH_LEF         "${TECH_PATH}/lef/gsclib045_tech.lef"
 
 # Standard cells 
-set STD_CELLS_PATH   "/data/Cadence/gpdk045_v60/gsclib045_svt_v4.7/gsclib045"
-set STD_CELLS_LIB    "${STD_CELLS_PATH}/timing/slow_vdd1v0_basicCells.lib"
-set STD_CELLS_LEF    "${STD_CELLS_PATH}/lef/gsclib045_macro.lef"
+set STD_CELLS_PATH   "/data/Cadence/gpdk045_v60/gsclib045_all_v4.7/gsclib045_hvt"
+set STD_CELLS_LIB    "${STD_CELLS_PATH}/timing/slow_vdd1v0_basicCells_hvt.lib"
+
+set STD_CELLS_LEF_PATH "/data/Cadence/gpdk045_v60/gsclib045_all_v4.7/gsclib045"
+set STD_CELLS_LEF    "${STD_CELLS_LEF_PATH}/lef/gsclib045_macro.lef"
 
 # SRAMs
 set SRAM_PATH        "/data/Cadence/gpdk045_v60/Synopsys_sram"

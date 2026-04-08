@@ -13,7 +13,7 @@ vmap work ${WORKLIB}
 
 
 # Compile libraries
-vlog /data/Cadence/gpdk045_v60/gsclib045_svt_v4.7/gsclib045/verilog/slow_vdd1v0_basicCells.v
+vlog /data/Cadence/gpdk045_v60/gsclib045_all_v4.7/gsclib045_hvt/verilog/slow_vdd1v0_basicCells_hvt.v
 vlog /data/Cadence/gpdk045_v60/Synopsys_sram/saed32sram.v
 
 # Compile the DUT

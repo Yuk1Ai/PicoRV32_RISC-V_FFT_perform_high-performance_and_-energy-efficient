@@ -205,8 +205,8 @@ module accelerator_fft #(
         end
         BUTTERFLY_COMPUTE: begin
           // Multipliers now use isolated mux_ signals
-          t_re_full = (mux_v_re * mux_tw_re - mux_v_im * mux_tw_im); 
-          t_im_full = (mux_v_re * mux_tw_im + mux_v_im * mux_tw_re); 
+          t_re_full <= (mux_v_re * mux_tw_re - mux_v_im * mux_tw_im); 
+          t_im_full <= (mux_v_re * mux_tw_im + mux_v_im * mux_tw_re); 
           // e = u + t, o = u - t (12-bit shift)
           e_re <= u_re + (t_re_full >>> 12); 
           e_im <= u_im + (t_im_full >>> 12); 

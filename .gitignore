@@ -31,3 +31,5 @@
 !*.txt
 !Makefile
 !*.ld
+power/project/not_run_all_2.sh
+power/project/not_run_all.sh
