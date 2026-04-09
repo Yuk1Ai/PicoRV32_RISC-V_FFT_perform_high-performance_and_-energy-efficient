@@ -4,7 +4,7 @@ if {![file exists vcd]} {
 }
 
 # Update this value with the accelerator start time
-run 36.181386ms
+run 32.938016ms
 
 # Start activity annotation
 set vcd_file "./vcd/et4351.phys.setup.vcd"
@@ -14,7 +14,7 @@ vcd dumpportson $vcd_file
 vcd on $vcd_file
 
 # Update this value with the accelerator runtime
-run 60.997560us
+run 13.666120us
 
 # Stop activity annotation
 vcd off $vcd_file
